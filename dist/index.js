@@ -891,6 +891,7 @@ export function activate(api) {
     id: PANEL_ID,
     title: "Print settings",
     component: PrintSettingsPanel,
+    modules: [MODULE_ID],
     fill: true,
     defaultDock: {
       module: typeof api.registerModule === "function" ? MODULE_ID : "library",

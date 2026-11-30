@@ -40,6 +40,7 @@ Safelight 2.6.0 or newer is required.
 
 ## Changelog
 
+- **1.1.2**: Panel limited to the Print module (`modules` field in `registerPanel`).
 - **1.1.1**: Fixed blank pages when printing. The print frame now has a real size, photos are embedded inline and the dialog only opens after all images have loaded.
 - **1.1.0**: Initial release of the Print module.
 
