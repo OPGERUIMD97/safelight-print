@@ -243,6 +243,46 @@ export function activate(api) {
   const React = api.react;
   const { useState, useEffect, useMemo, useRef, useCallback } = React;
   const ce = (type, props, ...ch) => React.createElement(type, props, ...ch);
+
+
+  // Keep the typed text until Enter or blur. Number("-") and Number("1,") are
+  // not a value yet, and writing them back emptied the field.
+  function NumberField({ value, min, max, step, onChange, style, disabled }) {
+    const [text, setText] = useState(null);
+    const shown = text == null ? String(value) : text;
+    function commit(raw) {
+      const cleaned = String(raw).trim().replace(",", ".");
+      if (cleaned === "" || cleaned === "-" || cleaned === "." || cleaned === "-.") {
+        setText(null);
+        return;
+      }
+      let n = Number(cleaned);
+      if (!Number.isFinite(n)) { setText(null); return; }
+      if (typeof min === "number") n = Math.max(min, n);
+      if (typeof max === "number") n = Math.min(max, n);
+      if (typeof step === "number" && step > 0) {
+        const base = typeof min === "number" ? min : 0;
+        const decimals = (String(step).split(".")[1] || "").length;
+        n = Number((Math.round((n - base) / step) * step + base).toFixed(decimals));
+        if (typeof min === "number") n = Math.max(min, n);
+        if (typeof max === "number") n = Math.min(max, n);
+      }
+      setText(null);
+      if (n !== Number(value)) onChange(n);
+    }
+    return ce("input", {
+      type: "text", inputMode: "decimal", autoComplete: "off", spellCheck: false,
+      style, value: shown, disabled,
+      onFocus: () => setText(String(value)),
+      onChange: e => setText(e.target.value),
+      onBlur: e => commit(e.target.value),
+      onKeyDown: e => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") { setText(null); e.currentTarget.blur(); }
+      },
+    });
+  }
+
   const ui = api.ui || {};
   const tokens = ui.tokens || {};
   const t = (key, fallback) => tokens[key] || fallback;
@@ -514,9 +554,9 @@ export function activate(api) {
                   min: 0, max: 50,
                   onChange: n => patch({ marginMm: Math.max(0, Math.min(50, n)) }),
                 })
-              : ce("input", {
-                  type: "number", min: 0, max: 50, value: s.marginMm,
-                  onChange: e => patch({ marginMm: Number(e.target.value) }),
+              : ce(NumberField, {
+                  min: 0, max: 50, value: s.marginMm,
+                  onChange: n => patch({ marginMm: n }),
                   style: { width: 72, padding: "4px 6px" },
                 })
           )
