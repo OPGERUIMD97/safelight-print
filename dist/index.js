@@ -347,7 +347,13 @@ export function activate(api) {
       }
 
       const thumbs = {};
+      const present = [];
       for (const photo of photos) {
+        if (photo.missing) {
+          thumbs[photo.id] = { url: "", revoke: false, missing: true };
+          continue;
+        }
+        present.push(photo);
         if (api.catalog && api.catalog.requestThumbnail) {
           api.catalog.requestThumbnail(photo.id);
         }
@@ -359,8 +365,13 @@ export function activate(api) {
       setUrls({ ...thumbs });
 
       const exportApi = api.export;
-      if (!exportApi || typeof exportApi.renderPhotos !== "function") {
-        const st = { rendering: false, done: photos.length, total: photos.length, source: "thumb" };
+      if (!present.length || !exportApi || typeof exportApi.renderPhotos !== "function") {
+        const st = {
+          rendering: false,
+          done: photos.length,
+          total: photos.length,
+          source: present.length ? "thumb" : "missing",
+        };
         setStatus(st);
         previewStatus.set(st);
         return;
@@ -368,12 +379,13 @@ export function activate(api) {
 
       const gen = ++genRef.current;
       let cancelled = false;
-      const start = { rendering: true, done: 0, total: photos.length, source: "export" };
+      const ac = new AbortController();
+      const start = { rendering: true, done: 0, total: present.length, source: "export" };
       setStatus(start);
       previewStatus.set(start);
 
       exportApi.renderPhotos(
-        photos,
+        present,
         { format: "image/jpeg", quality: 0.85, longEdge },
         ({ done, total }) => {
           if (!cancelled && gen === genRef.current) {
@@ -381,7 +393,8 @@ export function activate(api) {
             setStatus(st);
             previewStatus.set(st);
           }
-        }
+        },
+        { signal: ac.signal }
       ).then(results => {
         if (cancelled || gen !== genRef.current) {
           results.forEach(r => { if (r.blob) {/* ignore */} });
@@ -391,7 +404,11 @@ export function activate(api) {
         for (const r of results) {
           const photo = r.photo;
           if (!photo) continue;
-          if (r.blob) {
+          if (photo.missing) {
+            const oldMissing = next[photo.id];
+            if (oldMissing && oldMissing.revoke) URL.revokeObjectURL(oldMissing.url);
+            next[photo.id] = { url: "", revoke: false, missing: true };
+          } else if (r.blob) {
             const url = URL.createObjectURL(r.blob);
             const old = next[photo.id];
             if (old && old.revoke) URL.revokeObjectURL(old.url);
@@ -406,8 +423,9 @@ export function activate(api) {
         setStatus(done);
         previewStatus.set(done);
       }).catch(err => {
+        if (cancelled || (err && err.name === "AbortError")) return;
         console.error("[safelight-print] preview render", err);
-        if (!cancelled && gen === genRef.current) {
+        if (gen === genRef.current) {
           const st = { rendering: false, done: 0, total: photos.length, source: "thumb" };
           setStatus(st);
           previewStatus.set(st);
@@ -416,6 +434,7 @@ export function activate(api) {
 
       return () => {
         cancelled = true;
+        ac.abort();
       };
     }, [photos.map(p => p.id).join("|"), longEdge]);
 
@@ -429,23 +448,35 @@ export function activate(api) {
   }
 
   async function renderForPrint(photos, longEdge, onProgress) {
+    const missing = photos.filter(p => p && p.missing);
+    const present = photos.filter(p => p && !p.missing);
+    if (!present.length) {
+      throw new Error(missing.length === 1
+        ? "The original file is missing."
+        : "The original files are missing.");
+    }
     const exportApi = api.export;
+    let rendered;
     if (exportApi && typeof exportApi.renderPhotos === "function") {
       const results = await exportApi.renderPhotos(
-        photos,
+        present,
         { format: "image/jpeg", quality: 0.92, longEdge },
         onProgress
       );
-      return Promise.all(results.map(async r => {
-        const raw = r.blob || (r.photo && r.photo.thumbnailUrl) || "";
+      rendered = await Promise.all(results.map(async r => {
+        const photoMissing = !!(r.photo && r.photo.missing);
+        const raw = photoMissing ? "" : (r.blob || (r.photo && r.photo.thumbnailUrl) || "");
         const src = await srcToDataUrl(raw);
-        return { photo: r.photo, src };
+        return { photo: r.photo, src, missing: photoMissing };
       }));
+    } else {
+      rendered = await Promise.all(present.map(async photo => ({
+        photo,
+        src: await srcToDataUrl(photo.thumbnailUrl || ""),
+      })));
     }
-    return Promise.all(photos.map(async photo => ({
-      photo,
-      src: await srcToDataUrl(photo.thumbnailUrl || ""),
-    })));
+    rendered.skippedMissing = missing.length;
+    return rendered;
   }
 
   function Field({ label, children }) {
@@ -653,7 +684,8 @@ export function activate(api) {
     },
       ...pagePhotos.map(photo => {
         const entry = urls[photo.id];
-        const src = (entry && entry.url) || photo.thumbnailUrl;
+        const missing = !!(photo.missing || (entry && entry.missing));
+        const src = missing ? "" : ((entry && entry.url) || photo.thumbnailUrl);
         const cap = captionFor(photo, s.showFilename, s.showDate);
         return ce("div", {
           key: photo.id,
@@ -678,7 +710,7 @@ export function activate(api) {
                   flex: 1, display: "flex", alignItems: "center",
                   justifyContent: "center", color: "#999", fontSize: 11,
                 },
-              }, "No preview"),
+              }, missing ? "Original file is missing" : "No preview"),
           showCaptions && cap && ce("div", {
             style: {
               fontSize: 9, color: "#555", textAlign: "center",
@@ -728,6 +760,9 @@ export function activate(api) {
       let rendered = [];
       try {
         rendered = await renderForPrint(photos, printEdge);
+        if (rendered.skippedMissing) {
+          alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
+        }
         const pages = [];
         for (let i = 0; i < rendered.length; i += perPage) {
           const chunk = rendered.slice(i, i + perPage).map(item => ({
@@ -828,7 +863,7 @@ export function activate(api) {
       },
         ...photos.map((photo, i) => {
           const onPage = Math.floor(i / perPage) === safePage;
-          const src = (urls[photo.id] && urls[photo.id].url) || photo.thumbnailUrl;
+          const src = photo.missing ? "" : ((urls[photo.id] && urls[photo.id].url) || photo.thumbnailUrl);
           return ce("button", {
             key: photo.id,
             type: "button",
@@ -875,6 +910,9 @@ export function activate(api) {
       let rendered = [];
       try {
         rendered = await renderForPrint(photos, printEdge);
+        if (rendered.skippedMissing) {
+          alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
+        }
         const pages = [];
         for (let i = 0; i < rendered.length; i += perPage) {
           pages.push(rendered.slice(i, i + perPage).map(item => ({

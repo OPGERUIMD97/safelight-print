@@ -40,6 +40,7 @@ Safelight 2.6.0 or newer is required.
 
 ## Changelog
 
+- **1.1.4**: A photo whose original file is missing is skipped, with a message, instead of printing its thumbnail. The page preview stops its render when you leave the page.
 - **1.1.3**: When the kit number field is absent, the margin keeps a minus sign and a comma until Enter or blur.
 - **1.1.2**: Panel limited to the Print module (`modules` field in `registerPanel`).
 - **1.1.1**: Fixed blank pages when printing. The print frame now has a real size, photos are embedded inline and the dialog only opens after all images have loaded.
