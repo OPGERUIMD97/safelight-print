@@ -1,17 +1,30 @@
 // ── Safelight Print Module ────────────────────────────────────────────────────
-// Top-level Print tab (registerModule) with a WYSIWYG page preview.
+// Top-level Print tab (registerModule) with a page preview that uses the same
+// page geometry as the print document. That document is the output: the OS
+// dialog can send it to a printer or save it as a PDF.
 // Photos are rendered through api.export.renderPhotos (develop pipeline).
 // Falls back to Library thumbnails if export is unavailable.
 // OS printing uses a hidden iframe (no window.open).
 
 const PAPER_SIZES = [
-  { id: "a4",     label: "A4",         w: 210,   h: 297 },
-  { id: "a3",     label: "A3",         w: 297,   h: 420 },
-  { id: "a5",     label: "A5",         w: 148,   h: 210 },
-  { id: "10x15",  label: "10 × 15 cm", w: 100,   h: 150 },
-  { id: "13x18",  label: "13 × 18 cm", w: 130,   h: 180 },
-  { id: "20x30",  label: "20 × 30 cm", w: 200,   h: 300 },
-  { id: "letter", label: "Letter",     w: 215.9, h: 279.4 },
+  { id: "a3",     label: "A3",         w: 297,   h: 420,   group: "ISO" },
+  { id: "a4",     label: "A4",         w: 210,   h: 297,   group: "ISO" },
+  { id: "a5",     label: "A5",         w: 148,   h: 210,   group: "ISO" },
+  { id: "a6",     label: "A6",         w: 105,   h: 148,   group: "ISO" },
+  { id: "10x15",  label: "10 × 15 cm", w: 100,   h: 150,   group: "Photo" },
+  { id: "13x18",  label: "13 × 18 cm", w: 130,   h: 180,   group: "Photo" },
+  { id: "15x21",  label: "15 × 21 cm", w: 150,   h: 210,   group: "Photo" },
+  { id: "20x30",  label: "20 × 30 cm", w: 200,   h: 300,   group: "Photo" },
+  { id: "30x40",  label: "30 × 40 cm", w: 300,   h: 400,   group: "Photo" },
+  { id: "15x15",  label: "15 × 15 cm", w: 150,   h: 150,   group: "Square" },
+  { id: "20x20",  label: "20 × 20 cm", w: 200,   h: 200,   group: "Square" },
+  { id: "30x30",  label: "30 × 30 cm", w: 300,   h: 300,   group: "Square" },
+  { id: "letter", label: "Letter",     w: 215.9, h: 279.4, group: "US" },
+  { id: "legal",  label: "Legal",      w: 215.9, h: 355.6, group: "US" },
+  { id: "4x6",    label: "4 × 6 in",   w: 101.6, h: 152.4, group: "US" },
+  { id: "5x7",    label: "5 × 7 in",   w: 127,   h: 177.8, group: "US" },
+  { id: "8x10",   label: "8 × 10 in",  w: 203.2, h: 254,   group: "US" },
+  { id: "custom", label: "Custom…",    w: 210,   h: 297,   group: "Custom" },
 ];
 
 const LAYOUTS = [
@@ -19,45 +32,148 @@ const LAYOUTS = [
   { id: "2x1", label: "2 per page",       cols: 2, rows: 1 },
   { id: "2x2", label: "4 per page",       cols: 2, rows: 2 },
   { id: "3x2", label: "6 per page",       cols: 3, rows: 2 },
-  { id: "4x3", label: "Contact sheet",    cols: 4, rows: 3 },
+  { id: "4x3", label: "Contact sheet 4 × 3", cols: 4, rows: 3 },
+  { id: "5x4", label: "Contact sheet 5 × 4", cols: 5, rows: 4 },
+  { id: "6x2", label: "Contact sheet 6 × 2", cols: 6, rows: 2 },
+  { id: "6x4", label: "Contact sheet 6 × 4", cols: 6, rows: 4 },
+  { id: "contact-custom", label: "Contact sheet, custom", cols: 4, rows: 3 },
 ];
+
+// Shared by the on-screen page and the print document so both outputs match.
+const PRINT_LAYOUT = {
+  captionFontPt: 9,
+  captionLinePt: 12,
+};
 
 const PRINT_PPI = 300;
 const PREVIEW_LONG_EDGE = 1600;
+const CSS_PPI = 96;
 const PRINT_FRAME_ID = "safelight-print-frame";
 const MODULE_ID = "print";
 const PANEL_ID = "safelight-print.settings";
+const UNITS_KEY = "safelight-print-units";
+const IMPERIAL_REGIONS = new Set(["US", "LR", "MM"]);
 
-function paperDims(paperId, orientation) {
-  const def = PAPER_SIZES.find(p => p.id === paperId) || PAPER_SIZES[0];
-  return orientation === "portrait"
-    ? { w: def.w, h: def.h, def }
-    : { w: def.h, h: def.w, def };
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
 }
 
-function layoutDef(id) {
-  return LAYOUTS.find(l => l.id === id) || LAYOUTS[0];
+function paperBase(paperId, customWmm, customHmm) {
+  if (paperId === "custom") {
+    const w = clamp(Number(customWmm) || 210, 20, 1000);
+    const h = clamp(Number(customHmm) || 297, 20, 1000);
+    return { id: "custom", label: "Custom", w, h, group: "Custom" };
+  }
+  return PAPER_SIZES.find(p => p.id === paperId) || PAPER_SIZES.find(p => p.id === "a4");
 }
 
-function cellLongEdgeMm(pageW, pageH, marginMm, cols, rows) {
-  const innerW = Math.max(1, pageW - marginMm * 2);
-  const innerH = Math.max(1, pageH - marginMm * 2);
-  const cellW = innerW / cols;
-  const cellH = innerH / rows;
-  return Math.max(cellW, cellH);
+function paperDims(paperId, orientation, customWmm, customHmm) {
+  const def = paperBase(paperId, customWmm, customHmm);
+  const square = def.w === def.h;
+  if (square || orientation === "portrait") return { w: def.w, h: def.h, def, square };
+  return { w: def.h, h: def.w, def, square };
+}
+
+function resolveLayout(layoutId, contactCols, contactRows) {
+  if (layoutId === "contact-custom") {
+    return {
+      id: "contact-custom",
+      label: "Contact sheet, custom",
+      cols: clamp(Math.round(Number(contactCols) || 4), 1, 8),
+      rows: clamp(Math.round(Number(contactRows) || 3), 1, 8),
+    };
+  }
+  return LAYOUTS.find(l => l.id === layoutId) || LAYOUTS[0];
+}
+
+function layoutOf(s) {
+  return resolveLayout(s.layout, s.contactCols, s.contactRows);
+}
+
+function dimsOf(s) {
+  return paperDims(s.paper, s.orientation, s.customWmm, s.customHmm);
+}
+
+function cellLongEdgeMm(pageW, pageH, marginMm, cols, rows, gapMm) {
+  const gap = Number(gapMm) || 0;
+  const innerW = Math.max(1, pageW - marginMm * 2 - gap * Math.max(0, cols - 1));
+  const innerH = Math.max(1, pageH - marginMm * 2 - gap * Math.max(0, rows - 1));
+  return Math.max(innerW / cols, innerH / rows);
 }
 
 function mmToPx(mm, ppi) {
   return Math.max(1, Math.round(mm * ppi / 25.4));
 }
 
-function captionFor(photo, showFilename, showDate) {
-  const parts = [];
-  if (showFilename && photo.filename) parts.push(photo.filename);
-  if (showDate && photo.dateCreated) {
-    parts.push(new Date(photo.dateCreated).toLocaleDateString("en-US"));
+function mmToCssPx(mm) {
+  return (mm / 25.4) * CSS_PPI;
+}
+
+function ptToMm(pt) {
+  return pt * 25.4 / 72;
+}
+
+function preferredLengthUnit(locale) {
+  const raw = String(locale || "en");
+  const region = (raw.split("-")[1] || "").toUpperCase();
+  return IMPERIAL_REGIONS.has(region) ? "inch" : "cm";
+}
+
+function resolveUnit(units, locale) {
+  if (units === "cm" || units === "inch" || units === "mm") return units;
+  return preferredLengthUnit(locale);
+}
+
+function formatLength(mm, unit, decimals) {
+  const d = decimals == null ? 1 : decimals;
+  if (unit === "inch") return `${(mm / 25.4).toFixed(d)} in`;
+  if (unit === "mm") return `${Number(mm).toFixed(d)} mm`;
+  return `${(mm / 10).toFixed(d)} cm`;
+}
+
+function unitToMm(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return NaN;
+  if (unit === "inch") return n * 25.4;
+  if (unit === "cm") return n * 10;
+  return n;
+}
+
+function mmToUnit(mm, unit) {
+  if (unit === "inch") return mm / 25.4;
+  if (unit === "cm") return mm / 10;
+  return mm;
+}
+
+function loadUnits() {
+  try {
+    const saved = localStorage.getItem(UNITS_KEY);
+    if (saved === "auto" || saved === "cm" || saved === "inch" || saved === "mm") return saved;
+  } catch {}
+  return "auto";
+}
+
+function saveUnits(units) {
+  try { localStorage.setItem(UNITS_KEY, units); } catch {}
+}
+
+function captionLines(photo, showFilename, showDate) {
+  const lines = [];
+  if (showFilename && photo && photo.filename) lines.push(photo.filename);
+  if (showDate && photo && photo.dateCreated) {
+    lines.push(new Date(photo.dateCreated).toLocaleDateString("en-US"));
   }
-  return parts.join(" · ");
+  return lines;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
 }
 
 function createStore(initial) {
@@ -118,7 +234,13 @@ function waitForImages(doc) {
   })));
 }
 
-async function printHtmlInIframe(html) {
+async function printHtmlInIframe(html, signal) {
+  const stopped = () => {
+    const err = new Error("Stopped");
+    err.name = "AbortError";
+    return err;
+  };
+  if (signal && signal.aborted) throw stopped();
   const existing = document.getElementById(PRINT_FRAME_ID);
   if (existing) existing.remove();
 
@@ -152,6 +274,10 @@ async function printHtmlInIframe(html) {
 
   await waitForImages(doc);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (signal && signal.aborted) {
+    iframe.remove();
+    throw stopped();
+  }
 
   const cleanup = () => {
     const el = document.getElementById(PRINT_FRAME_ID);
@@ -163,18 +289,20 @@ async function printHtmlInIframe(html) {
   win.print();
 }
 
-function buildPrintDocument({ pageW, pageH, marginMm, cols, rows, pages, fitMode, showCaptions }) {
+function buildPrintDocument({ pageW, pageH, marginMm, gapMm, cols, rows, pages, fitMode, showCaptions }) {
   const fit = fitMode === "cover" ? "cover" : "contain";
+  const gap = clamp(Number(gapMm) || 2, 0, 10);
   let body = "";
   for (let p = 0; p < pages.length; p++) {
     const cells = pages[p].map(item => {
-      const cap = item.caption
-        ? `<div class="sl-caption">${item.caption}</div>`
+      const lines = showCaptions ? (item.captionLines || []) : [];
+      const cap = showCaptions
+        ? `<div class="sl-caption">${lines.map(line => `<div>${escapeHtml(line)}</div>`).join("")}</div>`
         : "";
       const img = item.src
         ? `<img src="${item.src}" alt="" />`
         : `<div class="sl-placeholder">No preview</div>`;
-      return `<div class="sl-cell">${img}${cap}</div>`;
+      return `<div class="sl-cell"><div class="sl-photo">${img}</div>${cap}</div>`;
     }).join("");
     const empties = cols * rows - pages[p].length;
     const pad = Array.from({ length: Math.max(0, empties) }, () =>
@@ -204,16 +332,22 @@ function buildPrintDocument({ pageW, pageH, marginMm, cols, rows, pages, fitMode
       display: grid;
       grid-template-columns: repeat(${cols}, 1fr);
       grid-template-rows: repeat(${rows}, 1fr);
-      gap: 2mm;
+      gap: ${gap}mm;
     }
     .sl-cell {
-      position: relative;
+      display: flex;
+      flex-direction: column;
       min-width: 0; min-height: 0;
       overflow: hidden;
     }
-    .sl-cell img, .sl-placeholder {
+    .sl-photo {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .sl-photo img, .sl-placeholder {
       position: absolute;
-      inset: 0 0 ${showCaptions ? "10pt" : "0"} 0;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: ${fit};
@@ -225,25 +359,38 @@ function buildPrintDocument({ pageW, pageH, marginMm, cols, rows, pages, fitMode
       font: 10pt system-ui, sans-serif;
     }
     .sl-caption {
-      position: absolute; left: 0; right: 0; bottom: 0;
-      height: 9pt;
-      font: 7pt system-ui, sans-serif; color: #555;
+      flex: 0 0 auto;
+      padding-top: 1.2mm;
+      font: ${PRINT_LAYOUT.captionFontPt}pt/${PRINT_LAYOUT.captionLinePt}pt system-ui, sans-serif;
+      color: #222;
       text-align: center;
+    }
+    .sl-caption div {
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .sl-empty { visibility: hidden; }
-    ${showCaptions ? "" : ".sl-caption { display: none; }"}
   </style>
 </head>
 <body>${body}</body>
 </html>`;
 }
 
+function pagesFromRendered(rendered, perPage, showFilename, showDate) {
+  const pages = [];
+  for (let i = 0; i < rendered.length; i += perPage) {
+    pages.push(rendered.slice(i, i + perPage).map(item => ({
+      src: item.src,
+      captionLines: captionLines(item.photo, showFilename, showDate),
+    })));
+  }
+  return pages;
+}
+
 export function activate(api) {
   const React = api.react;
   const { useState, useEffect, useMemo, useRef, useCallback } = React;
+  const useLayout = React.useLayoutEffect || useEffect;
   const ce = (type, props, ...ch) => React.createElement(type, props, ...ch);
-
 
   // Keep the typed text until Enter or blur. Number("-") and Number("1,") are
   // not a value yet, and writing them back emptied the field.
@@ -292,9 +439,17 @@ export function activate(api) {
     layout: "1x1",
     orientation: "portrait",
     marginMm: 10,
+    gapMm: 2,
     fitMode: "contain",
     showFilename: false,
     showDate: false,
+    customWmm: 210,
+    customHmm: 297,
+    contactCols: 4,
+    contactRows: 3,
+    units: loadUnits(),
+    showRulers: true,
+    showMarginGuides: true,
   });
 
   const previewStatus = createStore({
@@ -304,7 +459,10 @@ export function activate(api) {
   function useSettings() {
     const [s, setS] = useState(() => settings.get());
     useEffect(() => settings.subscribe(setS), []);
-    const patch = useCallback(p => settings.set(p), []);
+    const patch = useCallback(p => {
+      if (p && Object.prototype.hasOwnProperty.call(p, "units")) saveUnits(p.units);
+      settings.set(p);
+    }, []);
     return [s, patch];
   }
 
@@ -380,6 +538,7 @@ export function activate(api) {
       const gen = ++genRef.current;
       let cancelled = false;
       const ac = new AbortController();
+      previewAbort = ac;
       const start = { rendering: true, done: 0, total: present.length, source: "export" };
       setStatus(start);
       previewStatus.set(start);
@@ -423,7 +582,14 @@ export function activate(api) {
         setStatus(done);
         previewStatus.set(done);
       }).catch(err => {
-        if (cancelled || (err && err.name === "AbortError")) return;
+        if (cancelled || (err && err.name === "AbortError")) {
+          if (gen === genRef.current) {
+            const st = { rendering: false, done: 0, total: photos.length, source: "thumb" };
+            setStatus(st);
+            previewStatus.set(st);
+          }
+          return;
+        }
         console.error("[safelight-print] preview render", err);
         if (gen === genRef.current) {
           const st = { rendering: false, done: 0, total: photos.length, source: "thumb" };
@@ -447,7 +613,13 @@ export function activate(api) {
     return [urls, status];
   }
 
-  async function renderForPrint(photos, longEdge, onProgress) {
+  let previewAbort = null;
+
+  function stopPreviewRender() {
+    if (previewAbort) previewAbort.abort();
+  }
+
+  async function renderForPrint(photos, longEdge, onProgress, signal) {
     const missing = photos.filter(p => p && p.missing);
     const present = photos.filter(p => p && !p.missing);
     if (!present.length) {
@@ -461,9 +633,20 @@ export function activate(api) {
       const results = await exportApi.renderPhotos(
         present,
         { format: "image/jpeg", quality: 0.92, longEdge },
-        onProgress
+        onProgress,
+        signal ? { signal } : undefined
       );
+      if (signal && signal.aborted) {
+        const err = new Error("Stopped");
+        err.name = "AbortError";
+        throw err;
+      }
       rendered = await Promise.all(results.map(async r => {
+        if (signal && signal.aborted) {
+          const err = new Error("Stopped");
+          err.name = "AbortError";
+          throw err;
+        }
         const photoMissing = !!(r.photo && r.photo.missing);
         const raw = photoMissing ? "" : (r.blob || (r.photo && r.photo.thumbnailUrl) || "");
         const src = await srcToDataUrl(raw);
@@ -479,6 +662,48 @@ export function activate(api) {
     return rendered;
   }
 
+  const printJob = createStore({ running: false, controller: null });
+
+  function stopOutput() {
+    const controller = printJob.get().controller;
+    if (controller) controller.abort();
+    stopPreviewRender();
+  }
+
+  async function sendToOutput(photos, s, signal) {
+    const { w: pageW, h: pageH } = dimsOf(s);
+    const lay = layoutOf(s);
+    const printEdge = mmToPx(
+      cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows, s.gapMm),
+      PRINT_PPI
+    );
+    const rendered = await renderForPrint(photos, printEdge, undefined, signal);
+    if (signal && signal.aborted) {
+      const err = new Error("Stopped");
+      err.name = "AbortError";
+      throw err;
+    }
+    if (rendered.skippedMissing) {
+      alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
+    }
+    const showCaptions = s.showFilename || s.showDate;
+    if (signal && signal.aborted) {
+      const err = new Error("Stopped");
+      err.name = "AbortError";
+      throw err;
+    }
+    await printHtmlInIframe(buildPrintDocument({
+      pageW, pageH,
+      marginMm: s.marginMm,
+      gapMm: s.gapMm,
+      cols: lay.cols,
+      rows: lay.rows,
+      pages: pagesFromRendered(rendered, lay.cols * lay.rows, s.showFilename, s.showDate),
+      fitMode: s.fitMode,
+      showCaptions,
+    }), signal);
+  }
+
   function Field({ label, children }) {
     if (ui.Field) return ce(ui.Field, { label }, children);
     return ce("label", {
@@ -489,13 +714,14 @@ export function activate(api) {
     }, label, children);
   }
 
-  function SettingsForm({ s, patch, photos, pageCount, perPage, status, printing, onPrint }) {
-    const nativeSelect = (value, onChange, options) => {
-      if (ui.Select) {
+  function SettingsForm({ s, patch, photos, pageCount, perPage, status, printing, onPrint, onStop }) {
+    const nativeSelect = (value, onChange, options, disabled) => {
+      if (ui.Select && !disabled) {
         return ce(ui.Select, { value, onChange, options });
       }
       return ce("select", {
         value,
+        disabled: !!disabled,
         onChange: e => onChange(e.target.value),
         style: {
           width: "100%", padding: "4px 6px",
@@ -503,30 +729,45 @@ export function activate(api) {
           color: t("textPrimary", "var(--color-text-primary)"),
           border: `1px solid ${t("border", "var(--color-border)")}`,
           borderRadius: 4, fontSize: 11,
+          opacity: disabled ? 0.5 : 1,
         },
       }, ...options.map(o => ce("option", { key: o.value, value: o.value }, o.label)));
     };
 
+    const unit = resolveUnit(s.units, typeof navigator !== "undefined" ? navigator.language : "en");
+    const { w: pageW, h: pageH, square } = dimsOf(s);
+    const lay = layoutOf(s);
+    const cellMm = cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows, s.gapMm);
+    const unitStep = unit === "inch" ? 0.1 : unit === "cm" ? 0.1 : 1;
+
+    const busy = printing || status.rendering;
     const printBtn = ui.Button
       ? ce(ui.Button, {
           variant: "primary",
           full: true,
-          disabled: printing || photos.length === 0,
+          disabled: busy || photos.length === 0,
           onClick: onPrint,
         }, printing ? "Printing…" : "Print")
       : ce("button", {
           type: "button",
-          disabled: printing || photos.length === 0,
+          disabled: busy || photos.length === 0,
           onClick: onPrint,
           style: {
             width: "100%", padding: "9px 0", marginTop: 8,
             background: t("accent", "var(--color-accent)"),
             color: t("textPrimary", "var(--color-text-primary)"),
             border: "none", borderRadius: 4, fontSize: 12, fontWeight: 600,
-            cursor: printing || photos.length === 0 ? "not-allowed" : "pointer",
-            opacity: printing || photos.length === 0 ? 0.5 : 1,
+            cursor: busy || photos.length === 0 ? "not-allowed" : "pointer",
+            opacity: busy || photos.length === 0 ? 0.5 : 1,
           },
         }, printing ? "Printing…" : "Print");
+    const stopBtn = !busy ? null : (ui.Button
+      ? ce(ui.Button, { full: true, onClick: onStop }, "Stop")
+      : ce("button", {
+          type: "button",
+          onClick: onStop,
+          style: { width: "100%", padding: "8px 0", marginTop: 6, fontSize: 12 },
+        }, "Stop"));
 
     const Section = ui.Section || (({ title, children }) => ce("div", { style: { marginBottom: 16 } },
       ce("div", {
@@ -549,6 +790,14 @@ export function activate(api) {
         ? "Preview from develop pipeline (export render)."
         : "Preview from Library thumbnails (export API unavailable).";
 
+    const numberBox = (value, min, max, step, onChange, disabled) => ui.NumberInput && !disabled
+      ? ce(ui.NumberInput, { value, min, max, step, onChange })
+      : ce(NumberField, {
+          min, max, step, value, disabled,
+          onChange,
+          style: { width: 72, padding: "4px 6px" },
+        });
+
     return ce("div", {
       style: {
         padding: 12, height: "100%", overflowY: "auto", boxSizing: "border-box",
@@ -561,10 +810,26 @@ export function activate(api) {
         ce("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
           ce(Field, { label: "Size" },
             nativeSelect(s.paper, v => patch({ paper: v }),
-              PAPER_SIZES.map(p => ({ value: p.id, label: p.label })))
+              PAPER_SIZES.map(p => ({ value: p.id, label: `${p.group} · ${p.label}` })))
+          ),
+          s.paper === "custom" && ce("div", { style: { display: "flex", gap: 8 } },
+            ce(Field, { label: `Width (${unit})` },
+              numberBox(
+                Number(mmToUnit(s.customWmm, unit).toFixed(unit === "mm" ? 0 : 2)),
+                mmToUnit(20, unit), mmToUnit(1000, unit), unitStep,
+                n => patch({ customWmm: clamp(unitToMm(n, unit), 20, 1000) })
+              )
+            ),
+            ce(Field, { label: `Height (${unit})` },
+              numberBox(
+                Number(mmToUnit(s.customHmm, unit).toFixed(unit === "mm" ? 0 : 2)),
+                mmToUnit(20, unit), mmToUnit(1000, unit), unitStep,
+                n => patch({ customHmm: clamp(unitToMm(n, unit), 20, 1000) })
+              )
+            )
           ),
           ce(Field, { label: "Orientation" },
-            ui.SegmentedControl
+            ui.SegmentedControl && !square
               ? ce(ui.SegmentedControl, {
                   value: s.orientation,
                   onChange: v => patch({ orientation: v }),
@@ -576,20 +841,18 @@ export function activate(api) {
               : nativeSelect(s.orientation, v => patch({ orientation: v }), [
                   { value: "portrait", label: "Portrait" },
                   { value: "landscape", label: "Landscape" },
-                ])
+                ], square)
           ),
           ce(Field, { label: "Margin (mm)" },
-            ui.NumberInput
-              ? ce(ui.NumberInput, {
-                  value: s.marginMm,
-                  min: 0, max: 50,
-                  onChange: n => patch({ marginMm: Math.max(0, Math.min(50, n)) }),
-                })
-              : ce(NumberField, {
-                  min: 0, max: 50, value: s.marginMm,
-                  onChange: n => patch({ marginMm: n }),
-                  style: { width: 72, padding: "4px 6px" },
-                })
+            numberBox(s.marginMm, 0, 50, 1, n => patch({ marginMm: clamp(n, 0, 50) }))
+          ),
+          ce(Field, { label: "Units" },
+            nativeSelect(s.units, v => patch({ units: v }), [
+              { value: "auto", label: "Auto" },
+              { value: "cm", label: "Centimetres" },
+              { value: "inch", label: "Inches" },
+              { value: "mm", label: "Millimetres" },
+            ])
           )
         )
       ),
@@ -598,6 +861,17 @@ export function activate(api) {
           ce(Field, { label: "Arrangement" },
             nativeSelect(s.layout, v => patch({ layout: v }),
               LAYOUTS.map(l => ({ value: l.id, label: l.label })))
+          ),
+          s.layout === "contact-custom" && ce("div", { style: { display: "flex", gap: 8 } },
+            ce(Field, { label: "Columns" },
+              numberBox(s.contactCols, 1, 8, 1, n => patch({ contactCols: clamp(Math.round(n), 1, 8) }))
+            ),
+            ce(Field, { label: "Rows" },
+              numberBox(s.contactRows, 1, 8, 1, n => patch({ contactRows: clamp(Math.round(n), 1, 8) }))
+            )
+          ),
+          ce(Field, { label: "Gap (mm)" },
+            numberBox(s.gapMm, 0, 5, 0.5, n => patch({ gapMm: clamp(n, 0, 5) }))
           ),
           ce(Field, { label: "Photo fit" },
             ui.SegmentedControl
@@ -613,7 +887,40 @@ export function activate(api) {
                   { value: "contain", label: "Fit" },
                   { value: "cover", label: "Fill" },
                 ])
-          )
+          ),
+          cellMm < 25 && ce("div", {
+            style: { fontSize: 11, color: t("textMuted", "var(--color-text-muted)"), lineHeight: 1.4 },
+          }, "Cells are smaller than 25 mm. Fine for a contact sheet, soft for a sharp print.")
+        )
+      ),
+      ce(Section, { title: "Preview" },
+        ce("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+          ui.Toggle
+            ? ce(ui.Toggle, {
+                checked: s.showRulers,
+                label: "Rulers",
+                onChange: v => patch({ showRulers: v }),
+              })
+            : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
+                ce("input", {
+                  type: "checkbox", checked: s.showRulers,
+                  onChange: e => patch({ showRulers: e.target.checked }),
+                }),
+                "Rulers"
+              ),
+          ui.Toggle
+            ? ce(ui.Toggle, {
+                checked: s.showMarginGuides,
+                label: "Margin guides",
+                onChange: v => patch({ showMarginGuides: v }),
+              })
+            : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
+                ce("input", {
+                  type: "checkbox", checked: s.showMarginGuides,
+                  onChange: e => patch({ showMarginGuides: e.target.checked }),
+                }),
+                "Margin guides"
+              )
         )
       ),
       ce(Section, { title: "Captions" },
@@ -652,76 +959,196 @@ export function activate(api) {
           color: t("textMuted", "var(--color-text-muted)"),
         },
       }, hint, ce("br"), renderHint, ce("br"),
-        `${perPage} per page · ${PRINT_PPI} ppi on print`
+        `${perPage} per page · ${formatLength(pageW, unit)} × ${formatLength(pageH, unit)} · ${PRINT_PPI} ppi on output`
       ),
       status.rendering && ui.ProgressBar && ce(ui.ProgressBar, {
         value: status.total ? status.done / status.total : 0,
       }),
-      printBtn
+      printBtn,
+      stopBtn
     );
   }
 
-  function PagePreview({ s, pagePhotos, urls }) {
-    const { w: pageW, h: pageH } = paperDims(s.paper, s.orientation);
-    const lay = layoutDef(s.layout);
-    const showCaptions = s.showFilename || s.showDate;
-    const empties = Math.max(0, lay.cols * lay.rows - pagePhotos.length);
-
+  function Ruler({ orientation, lengthMm, unit, scale }) {
+    const horizontal = orientation === "horizontal";
+    const thickness = 22;
+    const px = mmToCssPx(lengthMm) * scale;
+    const majorMm = unit === "inch" ? 25.4 : 10;
+    const minorMm = unit === "inch" ? 12.7 : 5;
+    const ticks = [];
+    for (let mm = 0; mm <= lengthMm + 0.01; mm += minorMm) {
+      const major = Math.abs(mm / majorMm - Math.round(mm / majorMm)) < 0.001 || mm === 0;
+      const pos = mmToCssPx(mm) * scale;
+      const label = unit === "inch"
+        ? String(Math.round((mm / 25.4) * 10) / 10)
+        : unit === "mm"
+          ? String(Math.round(mm))
+          : String(Math.round(mm / 10));
+      ticks.push(ce("div", {
+        key: mm,
+        style: horizontal
+          ? { position: "absolute", left: pos, top: 0, width: 1, height: major ? 10 : 6, background: "#8a8a8a" }
+          : { position: "absolute", top: pos, left: 0, height: 1, width: major ? 10 : 6, background: "#8a8a8a" },
+      }));
+      if (major && mm > 0) {
+        ticks.push(ce("div", {
+          key: "l" + mm,
+          style: horizontal
+            ? { position: "absolute", left: pos + 2, top: 9, fontSize: 9, color: "#666", lineHeight: 1 }
+            : { position: "absolute", top: pos + 2, left: 11, fontSize: 9, color: "#666", lineHeight: 1 },
+        }, label));
+      }
+    }
     return ce("div", {
       style: {
-        height: "100%", width: "100%", maxHeight: "100%", maxWidth: "100%",
-        aspectRatio: `${pageW} / ${pageH}`,
+        position: "relative",
+        width: horizontal ? px : thickness,
+        height: horizontal ? thickness : px,
+        flexShrink: 0,
+        background: "#f4f4f4",
+      },
+    }, ...ticks);
+  }
+
+  function PagePreview({ s, pagePhotos, urls }) {
+    const { w: pageW, h: pageH } = dimsOf(s);
+    const lay = layoutOf(s);
+    const showCaptions = s.showFilename || s.showDate;
+    const empties = Math.max(0, lay.cols * lay.rows - pagePhotos.length);
+    const unit = resolveUnit(s.units, typeof navigator !== "undefined" ? navigator.language : "en");
+    const wPx = mmToCssPx(pageW);
+    const hPx = mmToCssPx(pageH);
+    const viewportRef = useRef(null);
+    const [scale, setScale] = useState(1);
+
+    useLayout(() => {
+      const el = viewportRef.current;
+      if (!el) return;
+      const measure = () => {
+        const ruler = s.showRulers ? 22 : 0;
+        const availW = Math.max(1, el.clientWidth - ruler);
+        const availH = Math.max(1, el.clientHeight - ruler);
+        setScale(Math.min(availW / wPx, availH / hPx, 1));
+      };
+      measure();
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [wPx, hPx, s.showRulers]);
+
+    const fit = s.fitMode === "cover" ? "cover" : "contain";
+    const page = ce("div", {
+      style: {
+        width: wPx,
+        height: hPx,
+        transform: `scale(${scale})`,
+        transformOrigin: "top left",
         background: "#fff",
         color: "#111",
-        padding: `${s.marginMm}mm`,
-        boxSizing: "border-box",
         boxShadow: "0 12px 40px rgba(0,0,0,.45)",
-        display: "grid",
-        gridTemplateColumns: `repeat(${lay.cols}, 1fr)`,
-        gridTemplateRows: `repeat(${lay.rows}, 1fr)`,
-        gap: "2mm",
+        position: "relative",
+        flexShrink: 0,
       },
     },
-      ...pagePhotos.map(photo => {
-        const entry = urls[photo.id];
-        const missing = !!(photo.missing || (entry && entry.missing));
-        const src = missing ? "" : ((entry && entry.url) || photo.thumbnailUrl);
-        const cap = captionFor(photo, s.showFilename, s.showDate);
-        return ce("div", {
-          key: photo.id,
-          style: {
-            minWidth: 0, minHeight: 0, overflow: "hidden",
-            display: "flex", flexDirection: "column",
-            background: "#f2f2f2",
-          },
+      ce("div", {
+        style: {
+          position: "absolute",
+          inset: mmToCssPx(s.marginMm),
+          display: "grid",
+          gridTemplateColumns: `repeat(${lay.cols}, 1fr)`,
+          gridTemplateRows: `repeat(${lay.rows}, 1fr)`,
+          gap: mmToCssPx(s.gapMm),
         },
-          src
-            ? ce("img", {
-                src,
-                alt: photo.filename || "",
-                style: {
-                  flex: 1, minHeight: 0, width: "100%",
-                  objectFit: s.fitMode === "cover" ? "cover" : "contain",
-                  display: "block",
-                },
-              })
-            : ce("div", {
-                style: {
-                  flex: 1, display: "flex", alignItems: "center",
-                  justifyContent: "center", color: "#999", fontSize: 11,
-                },
-              }, missing ? "Original file is missing" : "No preview"),
-          showCaptions && cap && ce("div", {
+      },
+        ...pagePhotos.map(photo => {
+          const entry = urls[photo.id];
+          const missing = !!(photo.missing || (entry && entry.missing));
+          const src = missing ? "" : ((entry && entry.url) || photo.thumbnailUrl);
+          const lines = captionLines(photo, s.showFilename, s.showDate);
+          return ce("div", {
+            key: photo.id,
             style: {
-              fontSize: 9, color: "#555", textAlign: "center",
-              padding: "2px 0 0", whiteSpace: "nowrap", overflow: "hidden",
-              textOverflow: "ellipsis",
+              display: "flex", flexDirection: "column",
+              minWidth: 0, minHeight: 0, overflow: "hidden",
             },
-          }, cap)
-        );
-      }),
-      ...Array.from({ length: empties }, (_, i) =>
-        ce("div", { key: "empty-" + i, style: { background: "transparent" } })
+          },
+            ce("div", {
+              style: {
+                position: "relative", flex: "1 1 auto", minHeight: 0,
+                background: "#f2f2f2", overflow: "hidden",
+              },
+            },
+              src
+                ? ce("img", {
+                    src,
+                    alt: photo.filename || "",
+                    style: {
+                      position: "absolute", inset: 0,
+                      width: "100%", height: "100%",
+                      objectFit: fit, display: "block",
+                    },
+                  })
+                : ce("div", {
+                    style: {
+                      position: "absolute", inset: 0,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      color: "#999", fontSize: 11,
+                    },
+                  }, missing ? "Original file is missing" : "No preview")
+            ),
+            showCaptions && ce("div", {
+              style: {
+                flex: "0 0 auto",
+                paddingTop: "1.2mm",
+                font: `${PRINT_LAYOUT.captionFontPt}pt/${PRINT_LAYOUT.captionLinePt}pt system-ui, sans-serif`,
+                color: "#222", textAlign: "center",
+              },
+            }, ...lines.map((line, i) => ce("div", {
+              key: i,
+              style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+            }, line)))
+          );
+        }),
+        ...Array.from({ length: empties }, (_, i) =>
+          ce("div", { key: "empty-" + i })
+        )
+      ),
+      s.showMarginGuides && ce("div", {
+        style: {
+          position: "absolute",
+          inset: mmToCssPx(s.marginMm),
+          border: "1px dashed rgba(0,0,0,.35)",
+          pointerEvents: "none",
+        },
+      })
+    );
+
+    return ce("div", {
+      ref: viewportRef,
+      style: {
+        width: "100%", height: "100%", minHeight: 0,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        overflow: "hidden",
+      },
+    },
+      ce("div", {
+        style: { display: "flex", flexDirection: "column", alignItems: "flex-start" },
+      },
+        s.showRulers && ce("div", { style: { display: "flex" } },
+          ce("div", { style: { width: 22, height: 22, flexShrink: 0, background: "#f4f4f4" } }),
+          ce(Ruler, { orientation: "horizontal", lengthMm: pageW, unit, scale })
+        ),
+        ce("div", { style: { display: "flex", alignItems: "flex-start" } },
+          s.showRulers && ce(Ruler, { orientation: "vertical", lengthMm: pageH, unit, scale }),
+          ce("div", {
+            style: {
+              width: wPx * scale,
+              height: hPx * scale,
+              position: "relative",
+              overflow: "hidden",
+            },
+          }, page)
+        )
       )
     );
   }
@@ -730,61 +1157,41 @@ export function activate(api) {
     const [s, patch] = useSettings();
     const photos = useSelectedPhotos();
     const [pageIndex, setPageIndex] = useState(0);
-    const [printing, setPrinting] = useState(false);
+    const [printing, setPrinting] = useState(() => printJob.get().running);
+    useEffect(() => printJob.subscribe(job => setPrinting(job.running)), []);
 
-    const { w: pageW, h: pageH } = paperDims(s.paper, s.orientation);
-    const lay = layoutDef(s.layout);
+    const { w: pageW, h: pageH } = dimsOf(s);
+    const lay = layoutOf(s);
     const perPage = lay.cols * lay.rows;
     const pageCount = Math.max(1, Math.ceil(photos.length / perPage) || 1);
     const safePage = Math.min(pageIndex, pageCount - 1);
     const pagePhotos = photos.slice(safePage * perPage, safePage * perPage + perPage);
 
     const previewEdge = useMemo(() => {
-      const cellMm = cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows);
+      const cellMm = cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows, s.gapMm);
       return Math.min(PREVIEW_LONG_EDGE, mmToPx(cellMm, 150));
-    }, [pageW, pageH, s.marginMm, lay.cols, lay.rows]);
-
-    const printEdge = useMemo(() => {
-      const cellMm = cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows);
-      return mmToPx(cellMm, PRINT_PPI);
-    }, [pageW, pageH, s.marginMm, lay.cols, lay.rows]);
+    }, [pageW, pageH, s.marginMm, s.gapMm, lay.cols, lay.rows]);
 
     const photoKey = photos.map(p => p.id).join("|");
     const [urls, status] = usePreviewUrls(photos, previewEdge);
 
-    useEffect(() => { setPageIndex(0); }, [photoKey, s.layout]);
+    useEffect(() => { setPageIndex(0); }, [photoKey, s.layout, s.contactCols, s.contactRows]);
 
     const doPrint = useCallback(async () => {
-      if (!photos.length) return;
-      setPrinting(true);
-      let rendered = [];
+      if (!photos.length || printJob.get().running) return;
+      const controller = new AbortController();
+      printJob.set({ running: true, controller });
       try {
-        rendered = await renderForPrint(photos, printEdge);
-        if (rendered.skippedMissing) {
-          alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
-        }
-        const pages = [];
-        for (let i = 0; i < rendered.length; i += perPage) {
-          const chunk = rendered.slice(i, i + perPage).map(item => ({
-            src: item.src,
-            caption: captionFor(item.photo, s.showFilename, s.showDate),
-          }));
-          pages.push(chunk);
-        }
-        const html = buildPrintDocument({
-          pageW, pageH, marginMm: s.marginMm,
-          cols: lay.cols, rows: lay.rows,
-          pages, fitMode: s.fitMode,
-          showCaptions: s.showFilename || s.showDate,
-        });
-        await printHtmlInIframe(html);
+        await sendToOutput(photos, s, controller.signal);
       } catch (err) {
-        console.error("[safelight-print]", err);
-        alert(`Print error: ${err.message || err}`);
+        if (!(controller.signal.aborted || (err && err.name === "AbortError"))) {
+          console.error("[safelight-print]", err);
+          alert(`Print error: ${err.message || err}`);
+        }
       } finally {
-        setPrinting(false);
+        printJob.set({ running: false, controller: null });
       }
-    }, [photos, printEdge, perPage, pageW, pageH, s, lay]);
+    }, [photos, s]);
 
     const go = dir => setPageIndex(i => Math.max(0, Math.min(pageCount - 1, i + dir)));
 
@@ -823,15 +1230,22 @@ export function activate(api) {
         status.rendering && ce("span", {
           style: { fontSize: 11, color: t("textMuted", "var(--color-text-muted)") },
         }, `Rendering ${status.done}/${status.total}…`),
+        (printing || status.rendering) && (ui.Button
+          ? ce(ui.Button, { size: "sm", onClick: stopOutput }, "Stop")
+          : ce("button", {
+              type: "button",
+              onClick: stopOutput,
+              style: { padding: "4px 10px", fontSize: 11 },
+            }, "Stop")),
         ui.Button
           ? ce(ui.Button, {
               variant: "primary", size: "sm",
-              disabled: printing || photos.length === 0,
+              disabled: printing || status.rendering || photos.length === 0,
               onClick: doPrint,
             }, printing ? "Printing…" : "Print")
           : ce("button", {
               type: "button",
-              disabled: printing || photos.length === 0,
+              disabled: printing || status.rendering || photos.length === 0,
               onClick: doPrint,
               style: { padding: "4px 12px", fontSize: 11, fontWeight: 600 },
             }, printing ? "Printing…" : "Print")
@@ -840,7 +1254,7 @@ export function activate(api) {
         style: {
           flex: 1, minHeight: 0, display: "flex",
           alignItems: "center", justifyContent: "center",
-          padding: 24, overflow: "hidden",
+          padding: 16, overflow: "hidden",
         },
       },
         photos.length === 0
@@ -892,50 +1306,32 @@ export function activate(api) {
   function PrintSettingsPanel() {
     const [s, patch] = useSettings();
     const photos = useSelectedPhotos();
-    const [printing, setPrinting] = useState(false);
-    const { w: pageW, h: pageH } = paperDims(s.paper, s.orientation);
-    const lay = layoutDef(s.layout);
+    const [printing, setPrinting] = useState(() => printJob.get().running);
+    useEffect(() => printJob.subscribe(job => setPrinting(job.running)), []);
+    const lay = layoutOf(s);
     const perPage = lay.cols * lay.rows;
     const pageCount = Math.max(1, Math.ceil((photos.length || 1) / perPage));
-    const printEdge = mmToPx(
-      cellLongEdgeMm(pageW, pageH, s.marginMm, lay.cols, lay.rows),
-      PRINT_PPI
-    );
     const [status, setStatus] = useState(() => previewStatus.get());
     useEffect(() => previewStatus.subscribe(setStatus), []);
 
     const onPrint = useCallback(async () => {
-      if (!photos.length) return;
-      setPrinting(true);
-      let rendered = [];
+      if (!photos.length || printJob.get().running) return;
+      const controller = new AbortController();
+      printJob.set({ running: true, controller });
       try {
-        rendered = await renderForPrint(photos, printEdge);
-        if (rendered.skippedMissing) {
-          alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
-        }
-        const pages = [];
-        for (let i = 0; i < rendered.length; i += perPage) {
-          pages.push(rendered.slice(i, i + perPage).map(item => ({
-            src: item.src,
-            caption: captionFor(item.photo, s.showFilename, s.showDate),
-          })));
-        }
-        await printHtmlInIframe(buildPrintDocument({
-          pageW, pageH, marginMm: s.marginMm,
-          cols: lay.cols, rows: lay.rows,
-          pages, fitMode: s.fitMode,
-          showCaptions: s.showFilename || s.showDate,
-        }));
+        await sendToOutput(photos, s, controller.signal);
       } catch (err) {
-        console.error("[safelight-print]", err);
-        alert(`Print error: ${err.message || err}`);
+        if (!(controller.signal.aborted || (err && err.name === "AbortError"))) {
+          console.error("[safelight-print]", err);
+          alert(`Print error: ${err.message || err}`);
+        }
       } finally {
-        setPrinting(false);
+        printJob.set({ running: false, controller: null });
       }
-    }, [photos, printEdge, perPage, pageW, pageH, s, lay]);
+    }, [photos, s]);
 
     return ce(SettingsForm, {
-      s, patch, photos, pageCount, perPage, status, printing, onPrint,
+      s, patch, photos, pageCount, perPage, status, printing, onPrint, onStop: stopOutput,
     });
   }
 
@@ -1003,3 +1399,16 @@ export function deactivate() {
   const el = document.getElementById(PRINT_FRAME_ID);
   if (el) el.remove();
 }
+
+export {
+  paperDims,
+  resolveLayout,
+  cellLongEdgeMm,
+  preferredLengthUnit,
+  resolveUnit,
+  formatLength,
+  unitToMm,
+  mmToUnit,
+  buildPrintDocument,
+  PRINT_LAYOUT,
+};

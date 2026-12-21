@@ -7,11 +7,13 @@ Requires the [module registry](https://github.com/anthonyreimche/SafeLight/discu
 ## Features
 
 - Top-level **Print** tab, plus a Library toolbar button and **Ctrl+Shift+P**
-- Paper sizes: A3, A4, A5, 10×15, 13×18, 20×30, Letter
-- Portrait / landscape, margins (mm), Fit or Fill
-- Layouts: 1, 2, 4, 6 photos per page, and contact sheet (4×3)
-- Optional captions: filename and/or capture date
-- WYSIWYG page preview with page navigation and a selection filmstrip
+- Paper sizes: A3–A6, photo sizes, squares, Letter, Legal, 4×6, 5×7, 8×10, and a custom size
+- Portrait / landscape, margins (mm), gap, Fit or Fill
+- Layouts: 1, 2, 4, 6 photos per page, contact sheets, and a custom contact grid
+- Rulers and margin guides. Units follow the system locale, or cm, inch, or mm
+- Optional captions: filename and/or capture date, each on its own line under the photo
+- A Stop button while the preview or the print output is rendering
+- Page preview with the same margins, gaps and caption space as the output. The OS dialog can print that page or save it as a PDF.
 - Preview and print pixels come from `api.export.renderPhotos` (develop pipeline, including export processors such as watermark / mat / border when those extensions are enabled)
 - Print at 300 ppi per cell, via a hidden iframe (no pop-up window)
 
@@ -30,7 +32,7 @@ Safelight 2.6.0 or newer is required.
 1. Select one or more photos in the Library
 2. Open the **Print** tab (toolbar button, module strip, or Ctrl+Shift+P)
 3. Configure paper, orientation, margins, layout and fit in **Print settings**
-4. Click **Print** — the OS print dialog opens
+4. Click **Print** — the OS dialog opens. From there you can print, or save the same pages as a PDF.
 
 ## Limitations
 
@@ -40,6 +42,7 @@ Safelight 2.6.0 or newer is required.
 
 ## Changelog
 
+- **1.2.0**: Preview and output share one page layout, so margins, gaps and captions match for both print and PDF. Filename and capture date sit under the photo. A Stop button cancels preview rendering and print preparation. Adds rulers, unit choice, more paper sizes, custom paper, extra contact grids, and margin guides.
 - **1.1.4**: A photo whose original file is missing is skipped, with a message, instead of printing its thumbnail. The page preview stops its render when you leave the page.
 - **1.1.3**: When the kit number field is absent, the margin keeps a minus sign and a comma until Enter or blur.
 - **1.1.2**: Panel limited to the Print module (`modules` field in `registerPanel`).
