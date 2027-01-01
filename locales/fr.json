@@ -83,5 +83,6 @@
   "Open Print module": "Ouvrir le module Impression",
   "Switch to Print module": "Passer au module Impression",
   "General": "Général",
-  "Could not create a print frame.": "Impossible de créer le cadre d’impression."
+  "Could not create a print frame.": "Impossible de créer le cadre d’impression.",
+  "Could not read image": "Impossible de lire l’image"
 }

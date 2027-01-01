@@ -83,5 +83,6 @@
   "Open Print module": "Druckmodul öffnen",
   "Switch to Print module": "Zum Druckmodul wechseln",
   "General": "Allgemein",
-  "Could not create a print frame.": "Der Druckrahmen konnte nicht erstellt werden."
+  "Could not create a print frame.": "Der Druckrahmen konnte nicht erstellt werden.",
+  "Could not read image": "Das Bild konnte nicht gelesen werden"
 }

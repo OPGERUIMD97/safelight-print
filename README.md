@@ -42,6 +42,7 @@ Safelight 2.6.0 or newer is required.
 
 ## Changelog
 
+- **1.3.1**: A single photo or page reads correctly again in English.
 - **1.3.0**: The Print tab follows the Safelight language in French and German. English stays the source language, and older Safelight keeps showing English.
 - **1.2.0**: Preview and output share one page layout, so margins, gaps and captions match for both print and PDF. Filename and capture date sit under the photo. A Stop button cancels preview rendering and print preparation. Adds rulers, unit choice, more paper sizes, custom paper, extra contact grids, and margin guides.
 - **1.1.4**: A photo whose original file is missing is skipped, with a message, instead of printing its thumbnail. The page preview stops its render when you leave the page.
