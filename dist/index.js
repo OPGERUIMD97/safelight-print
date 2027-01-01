@@ -391,6 +391,29 @@ export function activate(api) {
   const { useState, useEffect, useMemo, useRef, useCallback } = React;
   const useLayout = React.useLayoutEffect || useEffect;
   const ce = (type, props, ...ch) => React.createElement(type, props, ...ch);
+  function fillText(message, vars) {
+    let text = message;
+    if (message && typeof message === "object") {
+      const count = vars && vars.count;
+      text = count === 1 ? (message.one || message.other) : (message.other || message.one);
+    }
+    return String(text || "").replace(/\{([A-Za-z0-9_]+)\}/g, (all, key) => (
+      vars && vars[key] != null ? String(vars[key]) : all
+    ));
+  }
+  function i18nApi() {
+    try { return api.i18n || null; } catch { return null; }
+  }
+  function tr(message, vars) {
+    const i18n = i18nApi();
+    if (i18n && typeof i18n.t === "function") return i18n.t(message, vars);
+    return fillText(message, vars);
+  }
+  function useTr() {
+    const i18n = i18nApi();
+    if (i18n && typeof i18n.useT === "function") return i18n.useT();
+    return tr;
+  }
 
   // Keep the typed text until Enter or blur. Number("-") and Number("1,") are
   // not a value yet, and writing them back emptied the field.
@@ -624,8 +647,8 @@ export function activate(api) {
     const present = photos.filter(p => p && !p.missing);
     if (!present.length) {
       throw new Error(missing.length === 1
-        ? "The original file is missing."
-        : "The original files are missing.");
+        ? tr("The original file is missing.")
+        : tr("The original files are missing."));
     }
     const exportApi = api.export;
     let rendered;
@@ -684,7 +707,7 @@ export function activate(api) {
       throw err;
     }
     if (rendered.skippedMissing) {
-      alert(`Skipped ${rendered.skippedMissing} photo${rendered.skippedMissing === 1 ? "" : "s"} because the original file is missing.`);
+      alert(tr("Skipped {count} photos because the original file is missing.", { count: rendered.skippedMissing }));
     }
     const showCaptions = s.showFilename || s.showDate;
     if (signal && signal.aborted) {
@@ -705,16 +728,19 @@ export function activate(api) {
   }
 
   function Field({ label, children }) {
-    if (ui.Field) return ce(ui.Field, { label }, children);
+    const tr = useTr();
+    const shown = tr(label);
+    if (ui.Field) return ce(ui.Field, { label: shown }, children);
     return ce("label", {
       style: {
         display: "flex", flexDirection: "column", gap: 4,
         fontSize: 11, color: t("textSecondary", "var(--color-text-secondary)"),
       },
-    }, label, children);
+    }, shown, children);
   }
 
   function SettingsForm({ s, patch, photos, pageCount, perPage, status, printing, onPrint, onStop }) {
+    const tr = useTr();
     const nativeSelect = (value, onChange, options, disabled) => {
       if (ui.Select && !disabled) {
         return ce(ui.Select, { value, onChange, options });
@@ -747,7 +773,7 @@ export function activate(api) {
           full: true,
           disabled: busy || photos.length === 0,
           onClick: onPrint,
-        }, printing ? "Printing…" : "Print")
+        }, printing ? tr("Printing…") : tr("Print"))
       : ce("button", {
           type: "button",
           disabled: busy || photos.length === 0,
@@ -760,14 +786,14 @@ export function activate(api) {
             cursor: busy || photos.length === 0 ? "not-allowed" : "pointer",
             opacity: busy || photos.length === 0 ? 0.5 : 1,
           },
-        }, printing ? "Printing…" : "Print");
+        }, printing ? tr("Printing…") : tr("Print"));
     const stopBtn = !busy ? null : (ui.Button
-      ? ce(ui.Button, { full: true, onClick: onStop }, "Stop")
+      ? ce(ui.Button, { full: true, onClick: onStop }, tr("Stop"))
       : ce("button", {
           type: "button",
           onClick: onStop,
           style: { width: "100%", padding: "8px 0", marginTop: 6, fontSize: 12 },
-        }, "Stop"));
+        }, tr("Stop")));
 
     const Section = ui.Section || (({ title, children }) => ce("div", { style: { marginBottom: 16 } },
       ce("div", {
@@ -781,14 +807,14 @@ export function activate(api) {
     ));
 
     const hint = photos.length === 0
-      ? "Select photos in the Library, then open this tab."
-      : `${photos.length} photo${photos.length === 1 ? "" : "s"} · ${pageCount} page${pageCount === 1 ? "" : "s"}`;
+      ? tr("Select photos in the Library, then open this tab.")
+      : `${tr("{count} photos", { count: photos.length })} · ${tr("{count} pages", { count: pageCount })}`;
 
     const renderHint = status.rendering
-      ? `Rendering ${status.done}/${status.total} via develop pipeline…`
+      ? tr("Rendering {done}/{total} via develop pipeline…", { done: status.done, total: status.total })
       : status.source === "export"
-        ? "Preview from develop pipeline (export render)."
-        : "Preview from Library thumbnails (export API unavailable).";
+        ? tr("Preview from develop pipeline (export render).")
+        : tr("Preview from Library thumbnails (export API unavailable).");
 
     const numberBox = (value, min, max, step, onChange, disabled) => ui.NumberInput && !disabled
       ? ce(ui.NumberInput, { value, min, max, step, onChange })
@@ -806,11 +832,11 @@ export function activate(api) {
         fontSize: 12,
       },
     },
-      ce(Section, { title: "Paper" },
+      ce(Section, { title: tr("Paper") },
         ce("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
           ce(Field, { label: "Size" },
             nativeSelect(s.paper, v => patch({ paper: v }),
-              PAPER_SIZES.map(p => ({ value: p.id, label: `${p.group} · ${p.label}` })))
+              PAPER_SIZES.map(p => ({ value: p.id, label: `${tr(p.group)} · ${tr(p.label)}` })))
           ),
           s.paper === "custom" && ce("div", { style: { display: "flex", gap: 8 } },
             ce(Field, { label: `Width (${unit})` },
@@ -834,13 +860,13 @@ export function activate(api) {
                   value: s.orientation,
                   onChange: v => patch({ orientation: v }),
                   options: [
-                    { value: "portrait", label: "Portrait" },
-                    { value: "landscape", label: "Landscape" },
+                    { value: "portrait", label: tr("Portrait") },
+                    { value: "landscape", label: tr("Landscape") },
                   ],
                 })
               : nativeSelect(s.orientation, v => patch({ orientation: v }), [
-                  { value: "portrait", label: "Portrait" },
-                  { value: "landscape", label: "Landscape" },
+                  { value: "portrait", label: tr("Portrait") },
+                  { value: "landscape", label: tr("Landscape") },
                 ], square)
           ),
           ce(Field, { label: "Margin (mm)" },
@@ -848,19 +874,19 @@ export function activate(api) {
           ),
           ce(Field, { label: "Units" },
             nativeSelect(s.units, v => patch({ units: v }), [
-              { value: "auto", label: "Auto" },
-              { value: "cm", label: "Centimetres" },
-              { value: "inch", label: "Inches" },
-              { value: "mm", label: "Millimetres" },
+              { value: "auto", label: tr("Auto") },
+              { value: "cm", label: tr("Centimetres") },
+              { value: "inch", label: tr("Inches") },
+              { value: "mm", label: tr("Millimetres") },
             ])
           )
         )
       ),
-      ce(Section, { title: "Layout" },
+      ce(Section, { title: tr("Layout") },
         ce("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
           ce(Field, { label: "Arrangement" },
             nativeSelect(s.layout, v => patch({ layout: v }),
-              LAYOUTS.map(l => ({ value: l.id, label: l.label })))
+              LAYOUTS.map(l => ({ value: l.id, label: tr(l.label) })))
           ),
           s.layout === "contact-custom" && ce("div", { style: { display: "flex", gap: 8 } },
             ce(Field, { label: "Columns" },
@@ -879,26 +905,26 @@ export function activate(api) {
                   value: s.fitMode,
                   onChange: v => patch({ fitMode: v }),
                   options: [
-                    { value: "contain", label: "Fit" },
-                    { value: "cover", label: "Fill" },
+                    { value: "contain", label: tr("Fit") },
+                    { value: "cover", label: tr("Fill") },
                   ],
                 })
               : nativeSelect(s.fitMode, v => patch({ fitMode: v }), [
-                  { value: "contain", label: "Fit" },
-                  { value: "cover", label: "Fill" },
+                  { value: "contain", label: tr("Fit") },
+                  { value: "cover", label: tr("Fill") },
                 ])
           ),
           cellMm < 25 && ce("div", {
             style: { fontSize: 11, color: t("textMuted", "var(--color-text-muted)"), lineHeight: 1.4 },
-          }, "Cells are smaller than 25 mm. Fine for a contact sheet, soft for a sharp print.")
+          }, tr("Cells are smaller than 25 mm. Fine for a contact sheet, soft for a sharp print."))
         )
       ),
-      ce(Section, { title: "Preview" },
+      ce(Section, { title: tr("Preview") },
         ce("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
           ui.Toggle
             ? ce(ui.Toggle, {
                 checked: s.showRulers,
-                label: "Rulers",
+                label: tr("Rulers"),
                 onChange: v => patch({ showRulers: v }),
               })
             : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
@@ -906,12 +932,12 @@ export function activate(api) {
                   type: "checkbox", checked: s.showRulers,
                   onChange: e => patch({ showRulers: e.target.checked }),
                 }),
-                "Rulers"
+                tr("Rulers")
               ),
           ui.Toggle
             ? ce(ui.Toggle, {
                 checked: s.showMarginGuides,
-                label: "Margin guides",
+                label: tr("Margin guides"),
                 onChange: v => patch({ showMarginGuides: v }),
               })
             : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
@@ -919,16 +945,16 @@ export function activate(api) {
                   type: "checkbox", checked: s.showMarginGuides,
                   onChange: e => patch({ showMarginGuides: e.target.checked }),
                 }),
-                "Margin guides"
+                tr("Margin guides")
               )
         )
       ),
-      ce(Section, { title: "Captions" },
+      ce(Section, { title: tr("Captions") },
         ce("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
           ui.Toggle
             ? ce(ui.Toggle, {
                 checked: s.showFilename,
-                label: "Filename",
+                label: tr("Filename"),
                 onChange: v => patch({ showFilename: v }),
               })
             : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
@@ -936,12 +962,12 @@ export function activate(api) {
                   type: "checkbox", checked: s.showFilename,
                   onChange: e => patch({ showFilename: e.target.checked }),
                 }),
-                "Filename"
+                tr("Filename")
               ),
           ui.Toggle
             ? ce(ui.Toggle, {
                 checked: s.showDate,
-                label: "Capture date",
+                label: tr("Capture date"),
                 onChange: v => patch({ showDate: v }),
               })
             : ce("label", { style: { display: "flex", gap: 6, alignItems: "center" } },
@@ -949,7 +975,7 @@ export function activate(api) {
                   type: "checkbox", checked: s.showDate,
                   onChange: e => patch({ showDate: e.target.checked }),
                 }),
-                "Capture date"
+                tr("Capture date")
               )
         )
       ),
@@ -959,7 +985,7 @@ export function activate(api) {
           color: t("textMuted", "var(--color-text-muted)"),
         },
       }, hint, ce("br"), renderHint, ce("br"),
-        `${perPage} per page · ${formatLength(pageW, unit)} × ${formatLength(pageH, unit)} · ${PRINT_PPI} ppi on output`
+        tr("{count} per page · {size} · {ppi} ppi on output", { count: perPage, size: `${formatLength(pageW, unit)} × ${formatLength(pageH, unit)}`, ppi: PRINT_PPI })
       ),
       status.rendering && ui.ProgressBar && ce(ui.ProgressBar, {
         value: status.total ? status.done / status.total : 0,
@@ -1011,6 +1037,7 @@ export function activate(api) {
   }
 
   function PagePreview({ s, pagePhotos, urls }) {
+    const tr = useTr();
     const { w: pageW, h: pageH } = dimsOf(s);
     const lay = layoutOf(s);
     const showCaptions = s.showFilename || s.showDate;
@@ -1094,7 +1121,7 @@ export function activate(api) {
                       display: "flex", alignItems: "center", justifyContent: "center",
                       color: "#999", fontSize: 11,
                     },
-                  }, missing ? "Original file is missing" : "No preview")
+                  }, missing ? tr("Original file is missing") : tr("No preview"))
             ),
             showCaptions && ce("div", {
               style: {
@@ -1154,6 +1181,7 @@ export function activate(api) {
   }
 
   function PrintModule() {
+    const tr = useTr();
     const [s, patch] = useSettings();
     const photos = useSelectedPhotos();
     const [pageIndex, setPageIndex] = useState(0);
@@ -1186,7 +1214,7 @@ export function activate(api) {
       } catch (err) {
         if (!(controller.signal.aborted || (err && err.name === "AbortError"))) {
           console.error("[safelight-print]", err);
-          alert(`Print error: ${err.message || err}`);
+          alert(tr("Print error: {message}", { message: err.message || err }));
         }
       } finally {
         printJob.set({ running: false, controller: null });
@@ -1223,32 +1251,32 @@ export function activate(api) {
         ce("span", {
           style: { fontSize: 11, color: t("textSecondary", "var(--color-text-secondary)") },
         }, photos.length
-          ? `Page ${safePage + 1} of ${pageCount}`
-          : "No photos selected"),
+          ? tr("Page {page} of {count}", { page: safePage + 1, count: pageCount })
+          : tr("No photos selected")),
         navBtn("›", safePage < pageCount - 1, () => go(1)),
         ce("span", { style: { flex: 1 } }),
         status.rendering && ce("span", {
           style: { fontSize: 11, color: t("textMuted", "var(--color-text-muted)") },
-        }, `Rendering ${status.done}/${status.total}…`),
+        }, tr("Rendering {done}/{total}…", { done: status.done, total: status.total })),
         (printing || status.rendering) && (ui.Button
-          ? ce(ui.Button, { size: "sm", onClick: stopOutput }, "Stop")
+          ? ce(ui.Button, { size: "sm", onClick: stopOutput }, tr("Stop"))
           : ce("button", {
               type: "button",
               onClick: stopOutput,
               style: { padding: "4px 10px", fontSize: 11 },
-            }, "Stop")),
+            }, tr("Stop"))),
         ui.Button
           ? ce(ui.Button, {
               variant: "primary", size: "sm",
               disabled: printing || status.rendering || photos.length === 0,
               onClick: doPrint,
-            }, printing ? "Printing…" : "Print")
+            }, printing ? tr("Printing…") : tr("Print"))
           : ce("button", {
               type: "button",
               disabled: printing || status.rendering || photos.length === 0,
               onClick: doPrint,
               style: { padding: "4px 12px", fontSize: 11, fontWeight: 600 },
-            }, printing ? "Printing…" : "Print")
+            }, printing ? tr("Printing…") : tr("Print"))
       ),
       ce("div", {
         style: {
@@ -1263,8 +1291,8 @@ export function activate(api) {
                 color: t("textMuted", "var(--color-text-muted)"),
                 fontSize: 13, textAlign: "center", lineHeight: 1.5,
               },
-            }, "Select one or more photos in the Library,", ce("br"),
-              "then return here to lay out the page.")
+            }, tr("Select one or more photos in the Library,"), ce("br"),
+              tr("then return here to lay out the page."))
           : ce(PagePreview, { s, pagePhotos, urls })
       ),
       photos.length > 0 && ce("div", {
@@ -1304,6 +1332,7 @@ export function activate(api) {
   }
 
   function PrintSettingsPanel() {
+    const tr = useTr();
     const [s, patch] = useSettings();
     const photos = useSelectedPhotos();
     const [printing, setPrinting] = useState(() => printJob.get().running);
@@ -1323,7 +1352,7 @@ export function activate(api) {
       } catch (err) {
         if (!(controller.signal.aborted || (err && err.name === "AbortError"))) {
           console.error("[safelight-print]", err);
-          alert(`Print error: ${err.message || err}`);
+          alert(tr("Print error: {message}", { message: err.message || err }));
         }
       } finally {
         printJob.set({ running: false, controller: null });
@@ -1336,15 +1365,16 @@ export function activate(api) {
   }
 
   function LibraryPrintButton() {
+    const tr = useTr();
     const go = () => {
       if (api.navigation && typeof api.navigation.goTo === "function") {
         api.navigation.goTo(MODULE_ID);
       }
     };
     if (ui.Button) {
-      return ce(ui.Button, { size: "sm", onClick: go, title: "Open Print module" }, "Print");
+      return ce(ui.Button, { size: "sm", onClick: go, title: tr("Open Print module") }, tr("Print"));
     }
-    return ce("button", { type: "button", onClick: go, style: { fontSize: 11, padding: "4px 8px" } }, "Print");
+    return ce("button", { type: "button", onClick: go, style: { fontSize: 11, padding: "4px 8px" } }, tr("Print"));
   }
 
   if (typeof api.registerModule === "function") {
